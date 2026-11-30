@@ -106,6 +106,14 @@ if ($IncludeModel) {
     Write-Host "   - (skipped model weights; pass -IncludeModel to bundle them)"
 }
 
+$ResourcesDir = Join-Path $ProjectRoot "src-tauri\resources"
+if (Test-Path $ResourcesDir) {
+    $TargetResources = Join-Path $OutputDir "resources"
+    New-Item -ItemType Directory -Path $TargetResources -Force | Out-Null
+    Copy-Item (Join-Path $ResourcesDir "*") $TargetResources -Recurse -Force
+    Write-Host "   - resources/ (audiocpp Vulkan engine & model specs)"
+}
+
 # Create README_FIRST.txt
 $ReadmePath = Join-Path $OutputDir "README_FIRST.txt"
 $ReadmeContent = @'

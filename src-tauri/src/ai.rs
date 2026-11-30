@@ -1004,18 +1004,119 @@ async fn voxcpm_fallback(
     }
 }
 
-/// VoxCPM 2 through its OpenAI-compatible `POST /v1/audio/speech` endpoint.
-///
-/// `voxcpm_mode` follows VOXCPM2_BEST_SETTINGS.md:
-/// - `design`: `(voice description)` prefix, no reference audio.
-/// - `clone_controllable`: reference audio + `(style)` prefix.
-/// - `clone_ultimate`: reference audio + exact transcript.
-/// - `auto`: clone when a reference clip exists, otherwise design.
+fn find_audiocpp_exe_standalone() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidates = [
+                dir.join("resources").join("audiocpp").join("audiocpp_server.exe"),
+                dir.join("audiocpp").join("audiocpp_server.exe"),
+            ];
+            for c in candidates {
+                if c.is_file() {
+                    return c;
+                }
+            }
+        }
+    }
+    let ws = PathBuf::from("src-tauri/resources/audiocpp/audiocpp_server.exe");
+    if ws.is_file() {
+        return ws;
+    }
+    PathBuf::from("d:/niteam-studio/src-tauri/resources/audiocpp/audiocpp_server.exe")
+}
+
+/// VoxCPM 2 through its native audio.cpp Vulkan engine or OpenAI-compatible server.
 pub async fn voxcpm(s: &Settings, voice: &str, text: &str, lang: &str, slow: bool) -> Result<Vec<u8>> {
     let clean_text = normalize_khmer_text(text);
     if clean_text.trim().is_empty() {
         bail!("VoxCPM 2: narration text is empty");
     }
+
+    // 1. Try native audio.cpp (Vulkan) if model is present
+    let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+    let app_data = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
+    let models_dir = PathBuf::from(&local_app_data).join("com.vstudio.app").join("models");
+    let voices_dir = PathBuf::from(&app_data).join("com.vstudio.app").join("voices");
+    let work_dir = PathBuf::from(&local_app_data).join("com.vstudio.app").join("audiocpp");
+
+    let tts_model = crate::local::tts_manifest::shipped().default_model().cloned();
+    let is_model_installed = tts_model.as_ref().map(|m| crate::local::install::installed(&models_dir, m)).unwrap_or(false);
+    let exe = find_audiocpp_exe_standalone();
+
+    if is_model_installed && exe.is_file() {
+        let model_file = tts_model.unwrap().model_file().unwrap().name.clone();
+        let model_path = models_dir.join("voxcpm2_q8").join(model_file);
+
+        let profile_id = if !voice.trim().is_empty() && !voice.contains("Neural") {
+            voice.trim()
+        } else {
+            s.voxcpm_profile.trim()
+        };
+
+        let store = crate::tts::profiles::ProfileStore::new(voices_dir);
+        let profile = if !profile_id.is_empty() {
+            store.get(profile_id).ok()
+        } else {
+            store.list().into_iter().next()
+        };
+
+        let resolved_voice = if let Some(p) = profile {
+            let dir = store.dir(&p.id).unwrap_or_default();
+            crate::tts::voices::resolved(&dir, &p)
+        } else {
+            let style = if s.voxcpm_description.trim().is_empty() {
+                "a clear, natural adult narrator".to_string()
+            } else {
+                s.voxcpm_description.trim().to_string()
+            };
+            crate::tts::voxcpm::ResolvedVoice {
+                reference: PathBuf::new(),
+                transcript: String::new(),
+                style,
+                cfg: if s.voxcpm_cfg < 1.0 { 2.0 } else { s.voxcpm_cfg },
+                steps: if s.voxcpm_steps < 4 { 10 } else { s.voxcpm_steps },
+            }
+        };
+
+        static GLOBAL_VOX_SERVER: std::sync::OnceLock<std::sync::Arc<crate::tts::voxcpm_server::VoxServer>> = std::sync::OnceLock::new();
+        let server = GLOBAL_VOX_SERVER.get_or_init(|| std::sync::Arc::new(crate::tts::voxcpm_server::VoxServer::default()));
+
+        static GLOBAL_GPU_LOCK: std::sync::OnceLock<std::sync::Arc<tokio::sync::Mutex<()>>> = std::sync::OnceLock::new();
+        let gpu_lock = GLOBAL_GPU_LOCK.get_or_init(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
+
+        let gpu = crate::local::gpu::detect();
+        let devices = crate::tts::voxcpm_server::list_devices(&exe).await;
+        let device = crate::tts::voxcpm_server::pick_device(&devices, gpu.as_ref().map(|g| g.name.as_str()));
+
+        let spec = crate::tts::voxcpm_server::ServerSpec {
+            exe,
+            model: model_path,
+            device,
+            work_dir,
+        };
+
+        let speaker = std::sync::Arc::new(crate::tts::voxcpm::ServerSpeaker {
+            server: server.clone(),
+            spec,
+            gpu_lock: gpu_lock.clone(),
+        });
+
+        let language = crate::tts::Language::from_str_loose(lang);
+        let tts = crate::tts::voxcpm::VoxCpmTts::new(speaker, resolved_voice, language, crate::tts::voices::SEED);
+        let cancel = tokio_util::sync::CancellationToken::new();
+
+        match tts.synth(&clean_text, &cancel).await {
+            Ok((pcm, _)) => return Ok(crate::tts::wav::to_wav(&pcm)),
+            Err(e) => {
+                if s.voxcpm_auto_fallback {
+                    return voxcpm_fallback(voice, &clean_text, lang, slow).await;
+                }
+                bail!("VoxCPM2 audio.cpp error: {e}");
+            }
+        }
+    }
+
+    // 2. Fallback to existing server if configured or Edge TTS
 
     let base = voxcpm_base(&s.voxcpm_url);
     if base.is_empty() {

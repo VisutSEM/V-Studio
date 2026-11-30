@@ -31,6 +31,8 @@
     "active": true,
     "targets": ["nsis"],
     "resources": [
+      "resources/audiocpp/**/*",
+      "resources/local_tts_models.json",
       "../tools/tts_cli.py",
       "../tools/voxcpm_server.py"
     ],

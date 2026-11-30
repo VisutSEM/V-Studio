@@ -39,6 +39,7 @@ export interface Settings {
   output_dir: string;
   theme: "system" | "light" | "dark";
   resolution: string;
+  voxcpm_profile: string;
   // RVC v2 Voice Conversion
   rvc_enabled: boolean;
   rvc_mode: "local" | "server";
@@ -115,6 +116,60 @@ export interface ModelVerifyResult {
   filename: string;
   size_mb: number;
   message: string;
+}
+
+export interface VoiceProfile {
+  id: string;
+  name: string;
+  language: "km" | "en";
+  mode: "design" | "clone" | "ultimate";
+  description: string;
+  reference_wav: string;
+  reference_transcript: string;
+  style_hint: string;
+  cfg_value: number;
+  inference_timesteps: number;
+  created_at: string;
+  preview_wav?: string | null;
+  consent_at?: string | null;
+}
+
+export interface ModelFileInfo {
+  name: string;
+  role: string;
+  size_mb: number;
+  license: string;
+  license_url: string;
+}
+
+export interface ProfileStatus {
+  id: string;
+  label: string;
+  min_vram_mb: number;
+  total_mb: number;
+  fits: boolean;
+  installed: boolean;
+  downloaded_mb: number;
+  files: ModelFileInfo[];
+}
+
+export interface VoicesStatus {
+  gpu: { name: string; vendor: string; vram_mb: number } | null;
+  capable: boolean;
+  engine_version: string;
+  engine_present: boolean;
+  model: ProfileStatus | null;
+  is_downloading: boolean;
+  profiles: VoiceProfile[];
+  default_profile: string;
+}
+
+export interface ModelDownloadProgress {
+  done_bytes: number;
+  total_bytes: number;
+  percent: number;
+  is_done: boolean;
+  error?: string | null;
 }
 
 export interface UpdateCheckResult {
@@ -223,9 +278,32 @@ export const api = {
   checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
   downloadUpdateInstaller: (url: string, version: string) =>
     invoke<string>("download_update_installer", { url, version }),
+  // audio.cpp VoxCPM2 Voice Profiles
+  voicesStatus: () => invoke<VoicesStatus>("voices_status"),
+  voicesModelInstall: () => invoke<void>("voices_model_install"),
+  voicesModelVerify: () => invoke<boolean>("voices_model_verify"),
+  voicesModelDelete: () => invoke<void>("voices_model_delete"),
+  voiceDesignSamples: (language: string, description: string) =>
+    invoke<number>("voice_design_samples", { language, description }),
+  voiceDesignSampleAudio: (index: number) =>
+    invoke<string>("voice_design_sample_audio", { index }),
+  voiceProfileCreateDesign: (name: string, language: string, description: string, index: number) =>
+    invoke<VoiceProfile>("voice_profile_create_design", { name, language, description, index }),
+  voiceProfileImport: (path: string, name: string, language: string, transcript: string, consent: boolean) =>
+    invoke<VoiceProfile>("voice_profile_import", { path, name, language, transcript, consent }),
+  voiceProfileUpdate: (id: string, name: string, styleHint: string, cfgValue: number, inferenceTimesteps: number) =>
+    invoke<VoiceProfile>("voice_profile_update", { id, name, styleHint, cfgValue, inferenceTimesteps }),
+  voiceProfileDuplicate: (id: string) => invoke<VoiceProfile>("voice_profile_duplicate", { id }),
+  voiceProfileDelete: (id: string) => invoke<void>("voice_profile_delete", { id }),
+  voiceProfilePreview: (id: string) => invoke<string>("voice_profile_preview", { id }),
+  voiceProfileReferenceAudio: (id: string) => invoke<string>("voice_profile_reference_audio", { id }),
+  voiceProfileSetDefault: (id: string) => invoke<void>("voice_profile_set_default", { id }),
   runInstallerAndExit: (installerPath: string) =>
     invoke<void>("run_installer_and_exit", { installerPath }),
 };
+
+export const onModelDownloadProgress = (cb: (p: ModelDownloadProgress) => void) =>
+  listen<ModelDownloadProgress>("model-download-progress", (e) => cb(e.payload));
 
 export const onProgress = (cb: (p: Progress) => void) => listen<Progress>("pipeline-progress", (e) => cb(e.payload));
 export const onProjectUpdated = (cb: (payload: { project_id: string; stage: string }) => void) =>

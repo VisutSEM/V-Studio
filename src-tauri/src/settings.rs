@@ -77,6 +77,8 @@ pub struct Settings {
     pub voxcpm_vram_threshold_gb: f32,
     /// Fall back to Edge TTS if the local server fails or OOMs.
     pub voxcpm_auto_fallback: bool,
+    /// Selected local VoiceProfile ID (Settings → Voices).
+    pub voxcpm_profile: String,
     // Subtitles in video
     pub subtitles_enabled: bool,
     // Edge TTS settings
@@ -134,6 +136,7 @@ impl Default for Settings {
             voxcpm_load_denoiser: false,
             voxcpm_vram_threshold_gb: 5.5,
             voxcpm_auto_fallback: true,
+            voxcpm_profile: String::new(),
             subtitles_enabled: true,
             edge_voice_km: "km-KH-SreymomNeural".into(),
             edge_voice_en: "en-US-AvaNeural".into(),
@@ -177,6 +180,11 @@ pub fn load(app: &AppHandle) -> Settings {
         .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
+}
+
+pub fn persist(app: &AppHandle, settings: &Settings) -> Result<()> {
+    fs::write(file(app)?, serde_json::to_string_pretty(settings)?)?;
+    Ok(())
 }
 
 fn secret_get(name: &str) -> Result<String> {

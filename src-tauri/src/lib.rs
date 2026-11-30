@@ -11,6 +11,8 @@ mod scene_parser;
 mod settings;
 mod subs;
 mod tts_router;
+pub mod local;
+pub mod tts;
 pub mod voxcpm;
 
 use tauri::Manager;
@@ -26,8 +28,17 @@ pub fn run() {
             let pool = tauri::async_runtime::block_on(db::init(&dir))?;
             app.manage(db::AppState { pool, dir });
 
-            // Start the local VoxCPM 2 server only when the router actually
-            // selected it and the URL points at this machine.
+            // Manage local audio.cpp Vulkan voice engine state
+            let voice_server = std::sync::Arc::new(tts::voxcpm_server::VoxServer::default());
+            app.manage(voice_server);
+            let voice_device: std::sync::Arc<tokio::sync::Mutex<Option<u32>>> =
+                std::sync::Arc::new(tokio::sync::Mutex::new(None));
+            app.manage(voice_device);
+            let gpu_lock: std::sync::Arc<tokio::sync::Mutex<()>> =
+                std::sync::Arc::new(tokio::sync::Mutex::new(()));
+            app.manage(gpu_lock);
+
+            // Legacy VoxCPM manager
             let vox = voxcpm::VoxCpmManager::new();
             app.manage(vox.clone());
             let s = settings::load(app.handle());
@@ -58,6 +69,20 @@ pub fn run() {
             voxcpm::check_voxcpm_health,
             voxcpm::verify_voxcpm_model,
             voxcpm::delete_voxcpm_model,
+            tts::voices::voices_status,
+            tts::voices::voices_model_install,
+            tts::voices::voices_model_verify,
+            tts::voices::voices_model_delete,
+            tts::voices::voice_design_samples,
+            tts::voices::voice_design_sample_audio,
+            tts::voices::voice_profile_create_design,
+            tts::voices::voice_profile_import,
+            tts::voices::voice_profile_update,
+            tts::voices::voice_profile_duplicate,
+            tts::voices::voice_profile_delete,
+            tts::voices::voice_profile_preview,
+            tts::voices::voice_profile_reference_audio,
+            tts::voices::voice_profile_set_default,
             commands::create_project,
             commands::update_project,
             commands::list_projects,
@@ -102,6 +127,12 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             if let Some(vox) = app_handle.try_state::<voxcpm::VoxCpmManager>() {
                 vox.stop();
+            }
+            if let Some(server) = app_handle.try_state::<std::sync::Arc<tts::voxcpm_server::VoxServer>>() {
+                let s = server.inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    s.stop().await;
+                });
             }
         }
     });
