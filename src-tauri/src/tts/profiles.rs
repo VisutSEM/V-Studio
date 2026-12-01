@@ -232,9 +232,27 @@ mod tests {
         }
     }
 
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("vg_prof_test_{name}_{}", ulid::Ulid::new()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn create_list_duplicate_delete() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TempDir::new("crud");
         let store = ProfileStore::new(dir.path().to_path_buf());
         let p = store.create(profile(), b"RIFF-ref").unwrap();
         assert_eq!(p.name, "Narrator");
@@ -253,7 +271,7 @@ mod tests {
 
     #[test]
     fn fingerprint_follows_audio_and_settings() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = TempDir::new("fp");
         let store = ProfileStore::new(dir.path().to_path_buf());
         let mut p = store.create(profile(), b"one").unwrap();
         let d = store.dir(&p.id).unwrap();

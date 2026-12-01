@@ -355,7 +355,9 @@ export function VoiceProfilesSection({ onDefaultChanged }: Props) {
               </div>
               <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2 }}>
                 {isModelInstalled
-                  ? "✓ Model verified on disk (2,819 MB). Ready for GPU synthesis."
+                  ? status?.model?.fits
+                    ? "✓ Model verified on disk (2,819 MB). Ready for Vulkan GPU synthesis."
+                    : "✓ Model verified on disk (2,819 MB). Running in CPU mode (Vulkan GPU requires 5.5 GB+ VRAM)."
                   : "Requires one-time download of 2,819 MB. No Python or external setup needed."}
               </div>
             </div>

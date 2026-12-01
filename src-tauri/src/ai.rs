@@ -1085,13 +1085,22 @@ pub async fn voxcpm(s: &Settings, voice: &str, text: &str, lang: &str, slow: boo
         let gpu_lock = GLOBAL_GPU_LOCK.get_or_init(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
 
         let gpu = crate::local::gpu::detect();
-        let devices = crate::tts::voxcpm_server::list_devices(&exe).await;
-        let device = crate::tts::voxcpm_server::pick_device(&devices, gpu.as_ref().map(|g| g.name.as_str()));
+        let prefer_cpu = gpu
+            .as_ref()
+            .map(|g| g.vram_mb < crate::local::gpu::MIN_LOCAL_VRAM_MB)
+            .unwrap_or(true);
+        let device = if prefer_cpu {
+            0
+        } else {
+            let devices = crate::tts::voxcpm_server::list_devices(&exe).await;
+            crate::tts::voxcpm_server::pick_device(&devices, gpu.as_ref().map(|g| g.name.as_str()))
+        };
 
         let spec = crate::tts::voxcpm_server::ServerSpec {
             exe,
             model: model_path,
             device,
+            prefer_cpu,
             work_dir,
         };
 

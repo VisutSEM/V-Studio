@@ -309,10 +309,10 @@ mod tests {
 
     #[tokio::test]
     async fn engine_failures_map_to_job_errors() {
-        assert_eq!(to_tts(VoxError::ModelMissing).kind(), "local_voice_unavailable");
-        assert_eq!(to_tts(VoxError::Crashed("x".into())).kind(), "local_voice_unavailable");
-        assert_eq!(to_tts(VoxError::OutOfMemory("x".into())).kind(), "local_voice");
-        assert_eq!(to_tts(VoxError::Cancelled).kind(), "cancelled");
+        assert!(matches!(to_tts(VoxError::ModelMissing), TtsError::LocalUnavailable(_)));
+        assert!(matches!(to_tts(VoxError::Crashed("x".into())), TtsError::LocalUnavailable(_)));
+        assert!(matches!(to_tts(VoxError::OutOfMemory("x".into())), TtsError::Local(_)));
+        assert!(matches!(to_tts(VoxError::Cancelled), TtsError::Cancelled));
     }
 
     #[tokio::test]
@@ -320,7 +320,7 @@ mod tests {
         let fake = Arc::new(Fake::new(10_000, 0));
         let tts = VoxCpmTts::new(fake, voice(), Language::Km, 1);
         let hooks = RetryHooks::default();
-        let req = TtsRequest { text: "សួស្តី អ្នកទាំងអស់គ្នា។".into(), voice: String::new(), rate: 0, pitch: 0, model: String::new(), style: String::new() };
+        let req = TtsRequest { text: "សួស្តី អ្នកទាំងអស់គ្នា។".into(), voice: String::new(), rate: 0, pitch: 0 };
         let out = tts.synthesize(&req, &hooks).await.unwrap();
         assert_eq!(out.format, AudioFormat::Wav);
         let pcm = wav::parse(&out.audio).unwrap();
@@ -349,6 +349,7 @@ mod tests {
                 &super::super::voxcpm_server::list_devices(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/audiocpp/audiocpp_server.exe")).await,
                 None,
             ),
+            prefer_cpu: false,
             work_dir: out.join("server"),
         };
         let server = Arc::new(VoxServer::default());

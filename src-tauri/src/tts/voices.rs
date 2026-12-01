@@ -274,22 +274,31 @@ pub async fn server_spec(
         return Err(err(VoxError::Missing(exe.display().to_string()).to_string()));
     }
     let gpu = gpu::detect();
+    let prefer_cpu = gpu
+        .as_ref()
+        .map(|g| g.vram_mb < model.min_vram_mb)
+        .unwrap_or(true);
     let mut cached = device_cache.lock().await;
-    let device = match *cached {
-        Some(d) => d,
-        None => {
-            let devices = voxcpm_server::list_devices(&exe).await;
-            let d = voxcpm_server::pick_device(&devices, gpu.as_ref().map(|g| g.name.as_str()));
-            if !devices.is_empty() {
-                *cached = Some(d);
+    let device = if prefer_cpu {
+        0
+    } else {
+        match *cached {
+            Some(d) => d,
+            None => {
+                let devices = voxcpm_server::list_devices(&exe).await;
+                let d = voxcpm_server::pick_device(&devices, gpu.as_ref().map(|g| g.name.as_str()));
+                if !devices.is_empty() {
+                    *cached = Some(d);
+                }
+                d
             }
-            d
         }
     };
     Ok(ServerSpec {
         exe,
         model: install::file_path(&m_dir, &model, &file.name),
         device,
+        prefer_cpu,
         work_dir: audiocpp_work_dir(app),
     })
 }

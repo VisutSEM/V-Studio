@@ -51,6 +51,8 @@ pub struct ServerSpec {
     pub exe: PathBuf,
     pub model: PathBuf,
     pub device: u32,
+    /// When true (e.g. GPU VRAM < 5.5 GB), skip Vulkan and run directly on CPU.
+    pub prefer_cpu: bool,
     /// Where the generated `server.json` and `server.log` go.
     pub work_dir: PathBuf,
 }
@@ -123,9 +125,17 @@ pub async fn list_devices(exe: &Path) -> Vec<(u32, String, bool)> {
     }
 }
 
+fn is_oom_error(text: &str) -> bool {
+    let b = text.to_ascii_lowercase();
+    b.contains("failed to allocate")
+        || b.contains("out of memory")
+        || b.contains("outofdevicememory")
+        || b.contains("insufficient_memory")
+        || b.contains("vk::device::allocatememory")
+}
+
 fn classify(status: u16, body: &str) -> VoxError {
-    let b = body.to_ascii_lowercase();
-    if b.contains("failed to allocate") || b.contains("out of memory") || b.contains("outofdevicememory") || b.contains("insufficient_memory") {
+    if is_oom_error(body) {
         VoxError::OutOfMemory(body.chars().take(300).collect())
     } else {
         VoxError::Http(format!("HTTP {status}: {}", body.chars().take(300).collect::<String>()))
@@ -170,6 +180,30 @@ impl VoxServer {
     }
 
     async fn start(&self, spec: &ServerSpec, cancel: &CancellationToken) -> Result<Running, VoxError> {
+        let cpu_threads = std::thread::available_parallelism()
+            .map(|n| (n.get() / 2).clamp(4, 8))
+            .unwrap_or(4);
+        if spec.prefer_cpu {
+            return self.start_with_backend(spec, "cpu", 0, cpu_threads, cancel).await;
+        }
+        match self.start_with_backend(spec, "vulkan", spec.device, 4, cancel).await {
+            Ok(r) => Ok(r),
+            Err(VoxError::Crashed(msg)) if is_oom_error(&msg) => {
+                eprintln!("[VoxServer] Vulkan VRAM out of memory, falling back to CPU: {msg}");
+                self.start_with_backend(spec, "cpu", 0, cpu_threads, cancel).await
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn start_with_backend(
+        &self,
+        spec: &ServerSpec,
+        backend: &str,
+        device: u32,
+        threads: usize,
+        cancel: &CancellationToken,
+    ) -> Result<Running, VoxError> {
         if !spec.exe.is_file() {
             return Err(VoxError::Missing(spec.exe.display().to_string()));
         }
@@ -184,9 +218,9 @@ impl VoxServer {
         let cfg = json!({
             "host": "127.0.0.1",
             "port": port,
-            "backend": "vulkan",
-            "device": spec.device,
-            "threads": 4,
+            "backend": backend,
+            "device": device,
+            "threads": threads,
             "lazy_load": false,
             "idle_unload_ms": IDLE_UNLOAD_MS,
             "models": [{ "id": MODEL_ID, "family": "voxcpm2", "path": spec.model.display().to_string(),
